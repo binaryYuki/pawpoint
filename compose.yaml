@@ -38,7 +38,7 @@ services:
       # Make the Go runtime collect garbage before the memory limit below.
       GOMEMLIMIT: 400MiB
     healthcheck:
-      # 503 here means database writes are failing; see the README.
+      # Always 200 once serving; write failures show in the body (see README).
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/status"]
       interval: 30s
       timeout: 5s
