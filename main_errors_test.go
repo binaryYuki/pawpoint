@@ -233,7 +233,8 @@ func TestIngestRejectsOversizedBody(t *testing.T) {
 }
 
 // Uploads always get 204, so /api/status is where a failing write shows up:
-// 503 "orm: error <code>" until a later batch is written.
+// its body reads "orm: error <code>" until a later batch is written. The
+// status stays 200 so a readiness probe never pulls the instance.
 func TestStatusReportsWriteErrors(t *testing.T) {
 	const analyticsBody = `{"id":"v1-abc","name":"LCP","value":2500,"delta":100,"label":"web-vital"}`
 	h, pgDB, rec := newTestRouter(t)
@@ -257,8 +258,8 @@ func TestStatusReportsWriteErrors(t *testing.T) {
 	dropModel(t, pgDB, &db.WebVital{})
 	post()
 	rr := status()
-	if rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("after a failed write: status = %d, want 503", rr.Code)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("after a failed write: status = %d, want 200", rr.Code)
 	}
 	// SQLite result code 1 (SQLITE_ERROR) is what a missing table yields.
 	if got, want := rr.Body.String(), "orm: error 1"; got != want {
@@ -272,8 +273,8 @@ func TestStatusReportsWriteErrors(t *testing.T) {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
 	post()
-	if rr := status(); rr.Code != http.StatusOK {
-		t.Errorf("after recovery: status = %d %q, want 200", rr.Code, rr.Body.String())
+	if rr := status(); rr.Code != http.StatusOK || rr.Body.String() != "ok." {
+		t.Errorf("after recovery: %d %q, want 200 ok.", rr.Code, rr.Body.String())
 	}
 }
 

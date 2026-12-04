@@ -826,23 +826,24 @@ func viewHandler(re *render.Render, projects *projectStore) http.HandlerFunc {
 // statusPath is the public health endpoint.
 const statusPath = "/api/status"
 
-// statusHandler reports whether ingested rows are reaching the database.
-// Writes are asynchronous, so this is where a failing write becomes visible:
-// while the most recent batch failed it answers 503 "orm: error <code>".
-// Only the code is exposed; the endpoint is public and the full error is in
-// the logs.
+// statusHandler is the readiness probe: it always answers 200 once the
+// server is routing requests, so a database hiccup never takes the instance
+// out of rotation (ingestion queues and retries on its own). Writes are
+// asynchronous, so the body is where a failing write becomes visible: while
+// the most recent batch failed it reads "orm: error <code>". Only the code is
+// exposed; the endpoint is public and the full error is in the logs.
 func statusHandler(ingest *db.Writer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		status, body := http.StatusOK, "ok."
+		body := "ok."
 		if ingest != nil {
 			if err := ingest.LastError(); err != nil {
-				status, body = http.StatusServiceUnavailable, "orm: error "+db.ErrorCode(err)
+				body = "orm: error " + db.ErrorCode(err)
 			}
 		}
 
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(status)
+		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write([]byte(body)); err != nil {
 			logging.FromContext(r.Context()).Errorw("error writing status", zap.Error(err))
 		}

@@ -126,7 +126,7 @@ Delivery is best effort, and losses show up only in the logs as `dropped ingeste
 - On `SIGTERM` the queue is written out before exit. A hard kill or crash loses what was queued, up to about a second of reports.
 - Dashboards lag ingestion by about a second.
 
-Because uploads always get `204`, `GET /api/status` is where failing writes surface. While the most recent batch could not be written it returns `503` with `orm: error <code>`, where the code is the database's own error number (for example MySQL `1146`, table missing), `timeout`, or `unknown`. It returns to `200` once a later batch is written. The full error is in the logs.
+Because uploads always get `204`, `GET /api/status` is where failing writes surface. It always answers `200`, so it is safe as a readiness probe. While the most recent batch could not be written its body is `orm: error <code>` instead of `ok.`, where the code is the database's own error number (for example MySQL `1146`, table missing), `timeout`, or `unknown`. It returns to `ok.` once a later batch is written. The full error is in the logs.
 
 Other limits that keep a small instance (for example 0.1 vCPU / 512 MB) stable: uploads over 1 MiB get `413`, and the database pool is capped at 4 connections that are kept warm to avoid repeated TLS handshakes. Setting `GOMEMLIMIT=400MiB` in the environment is recommended on a 512 MB instance so the Go runtime collects garbage before the container is killed.
 
@@ -293,7 +293,7 @@ Each also answers at `/analytics?s=<token>`, `/report?s=<token>` and `/reporting
 | `GET /reports/{service}` | JSON: daily report counts |
 | `GET /services` | JSON: list of all services |
 | `GET /metrics` | Prometheus metrics |
-| `GET /api/status` | Health check (public): `200 ok.`, or `503 orm: error <code>` while database writes are failing |
+| `GET /api/status` | Readiness probe (public): always `200`; body `ok.`, or `orm: error <code>` while database writes are failing |
 
 ### Sign-in
 
