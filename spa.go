@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"html/template"
 	"io/fs"
 	"net/http"
 	"strings"
 
+	"github.com/unrolled/secure"
 	"go.icco.me/reportd/templates"
 )
 
@@ -57,17 +59,25 @@ func newFrontend(dist fs.FS) (*frontend, error) {
 
 // serveShell answers a dashboard page. Which page is the browser's business:
 // the front end reads the URL and fetches what it needs from the read APIs.
-func (f *frontend) serveShell(w http.ResponseWriter, _ *http.Request) {
+func (f *frontend) serveShell(w http.ResponseWriter, r *http.Request) {
 	if f.shell == nil {
 		http.Error(w, "the dashboard front end is not built: run `pnpm --dir web install && pnpm --dir web build`, then rebuild the server", http.StatusServiceUnavailable)
 		return
 	}
+	// The shell's inline theme script needs the request's CSP nonce to run.
+	// The router marks these pages no-store, which also keeps a cached shell
+	// from naming hashed assets a later deploy no longer has.
+	shell := f.shell
+	if nonce := secure.CSPNonce(r.Context()); nonce != "" {
+		shell = bytes.ReplaceAll(shell, inlineScript, []byte(`<script nonce="`+nonce+`">`))
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// The shell names the current hashed assets, so it must not be reused
-	// across deploys.
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(f.shell)
+	_, _ = w.Write(shell)
 }
+
+// inlineScript is how web/index.html opens its inline script; scripts with a
+// src have attributes and are allowed by 'self'.
+var inlineScript = []byte("<script>")
 
 // serveAsset answers /assets/*. File names carry a content hash, so they
 // never change and can be cached for good.
@@ -81,10 +91,10 @@ func (f *frontend) serveAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderLogin writes the sign-in page.
-func (f *frontend) renderLogin(w http.ResponseWriter, status int, next, errCode string) error {
+func (f *frontend) renderLogin(w http.ResponseWriter, status int, next, errCode, nonce string) error {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	return f.login.Execute(w, struct {
-		Next, Error, Stylesheet string
-	}{next, errCode, f.stylesheet})
+		Next, Error, Stylesheet, Nonce string
+	}{next, errCode, f.stylesheet, nonce})
 }

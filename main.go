@@ -54,6 +54,19 @@ import (
 
 const serverName = "reportd"
 
+// contentSecurityPolicy covers the dashboard and sign-in pages; $NONCE is
+// expanded per request by unrolled/secure. Everything a page loads is the
+// embedded build's own files, plus the inline theme boot script, which carries
+// the nonce. Forms post back here, and signing in then redirects to the OAuth
+// provider, which browsers also hold to form-action: signInOrigin allows it.
+func contentSecurityPolicy(signInOrigin string) string {
+	formAction := "'self'"
+	if signInOrigin != "" {
+		formAction += " " + signInOrigin
+	}
+	return "default-src 'none'; script-src 'self' $NONCE; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action " + formAction + "; frame-ancestors 'none'"
+}
+
 var (
 	service = "reportd"
 	log     = logging.Must(logging.NewLogger(service))
@@ -69,6 +82,14 @@ type (
 func writeJSON(w http.ResponseWriter, data any) error {
 	w.Header().Set("Content-Type", "application/json")
 	return json.NewEncoder(w).Encode(data)
+}
+
+// noStore keeps shared caches from replaying a page and its CSP nonce to other visitors.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // routeTag stamps the chi route pattern onto otelhttp metric labels.
@@ -490,17 +511,22 @@ func newRouter(pgDB *gorm.DB, ingest *db.Writer, writeReport reportToBQWriter, w
 		})
 	})
 
+	signInOrigin := ""
+	if authn != nil {
+		signInOrigin = authn.SignInOrigin()
+	}
 	secureMiddleware := secure.New(secure.Options{
-		SSLRedirect:          false,
-		SSLProxyHeaders:      map[string]string{"X-Forwarded-Proto": "https"},
-		STSSeconds:           63072000,
-		STSIncludeSubdomains: true,
-		STSPreload:           true,
-		FrameDeny:            true,
-		ContentTypeNosniff:   true,
-		BrowserXssFilter:     true,
-		ReferrerPolicy:       "no-referrer",
-		PermissionsPolicy:    "geolocation=(), midi=(), sync-xhr=(), microphone=(), camera=(), magnetometer=(), gyroscope=(), fullscreen=(), payment=(), usb=()",
+		SSLRedirect:           false,
+		SSLProxyHeaders:       map[string]string{"X-Forwarded-Proto": "https"},
+		STSSeconds:            63072000,
+		STSIncludeSubdomains:  true,
+		STSPreload:            true,
+		FrameDeny:             true,
+		ContentTypeNosniff:    true,
+		BrowserXssFilter:      true,
+		ReferrerPolicy:        "no-referrer",
+		PermissionsPolicy:     "geolocation=(), midi=(), sync-xhr=(), microphone=(), camera=(), magnetometer=(), gyroscope=(), fullscreen=(), payment=(), usb=()",
+		ContentSecurityPolicy: contentSecurityPolicy(signInOrigin),
 	})
 	r.Use(secureMiddleware.Handler)
 
@@ -522,7 +548,7 @@ func newRouter(pgDB *gorm.DB, ingest *db.Writer, writeReport reportToBQWriter, w
 	api := page
 	if authn != nil {
 		authn.Routes(r, func(w http.ResponseWriter, r *http.Request, data auth.LoginData) {
-			if err := fe.renderLogin(w, data.Status, data.Next, data.Error); err != nil {
+			if err := fe.renderLogin(w, data.Status, data.Next, data.Error, secure.CSPNonce(r.Context())); err != nil {
 				logging.FromContext(r.Context()).Errorw("error rendering login", zap.Error(err))
 				http.Error(w, "could not render sign-in page", http.StatusInternalServerError)
 			}
@@ -542,8 +568,8 @@ func newRouter(pgDB *gorm.DB, ingest *db.Writer, writeReport reportToBQWriter, w
 
 	// Both pages are the same shell; the front end routes on the URL. An
 	// unknown project is still a 404 here, before any script runs.
-	r.With(page).Get("/", fe.serveShell)
-	r.With(page, project).Get("/view/{service}", func(w http.ResponseWriter, r *http.Request) {
+	r.With(page, noStore).Get("/", fe.serveShell)
+	r.With(page, noStore, project).Get("/view/{service}", func(w http.ResponseWriter, r *http.Request) {
 		if err := lib.ValidateService(chi.URLParam(r, "service")); err != nil {
 			http.Error(w, "could not validate service", http.StatusBadRequest)
 			return
@@ -984,6 +1010,11 @@ func handleBodyReadError(w http.ResponseWriter, r *http.Request, service string,
 	if errors.Is(err, io.ErrUnexpectedEOF) {
 		l.Warnw("incomplete request body", zap.Error(err), "service", service, "content-type", r.Header.Get("Content-Type"))
 		http.Error(w, "incomplete request body", http.StatusBadRequest)
+		return
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		l.Warnw("request body read timed out", zap.Error(err), "service", service, "content-type", r.Header.Get("Content-Type"))
+		http.Error(w, "request body read timed out", http.StatusRequestTimeout)
 		return
 	}
 	l.Errorw("error reading body", zap.Error(err), "service", service, "content-type", r.Header.Get("Content-Type"))
