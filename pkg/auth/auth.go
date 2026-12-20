@@ -199,6 +199,17 @@ func (a *Authenticator) Routes(r chi.Router, page LoginPage) {
 	r.Post(LogoutPath, a.handleLogout)
 }
 
+// SignInOrigin is the origin of the OAuth provider's authorize page, which the
+// login form's POST is redirected to. A Content-Security-Policy with a
+// form-action directive has to allow it.
+func (a *Authenticator) SignInOrigin() string {
+	u, err := url.Parse(a.cfg.AuthURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
 // RequirePage guards an HTML page: anonymous visitors are sent to sign in
 // and returned to the page afterwards.
 func (a *Authenticator) RequirePage(next http.Handler) http.Handler {
