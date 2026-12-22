@@ -1,6 +1,6 @@
 # Front-end stage — compiles the dashboard (web/) into web/dist, which the Go
 # build below embeds into the server binary.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:25-alpine AS web
 
 WORKDIR /src/web
 RUN corepack enable
