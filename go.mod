@@ -7,7 +7,7 @@ require (
 	cloud.google.com/go/bigquery v1.86.5
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/cors v1.2.2
-	github.com/go-sql-driver/mysql v1.10.2
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/peterbourgon/ff/v3 v3.4.0
